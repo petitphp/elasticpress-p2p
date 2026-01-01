@@ -1,0 +1,18 @@
+{
+  "config": {
+    "EP_HOST": "http://host.docker.internal:8890",
+    "WP_DEBUG": true,
+    "WP_DEBUG_DISPLAY": true,
+    "WP_DISABLE_FATAL_ERROR_HANDLER": true
+  },
+  "plugins": [
+    "https://downloads.wordpress.org/plugin/elasticpress.zip",
+    "https://downloads.wordpress.org/plugin/posts-to-posts.zip",
+    "https://downloads.wordpress.org/plugin/query-monitor.zip",
+    "https://downloads.wordpress.org/plugin/debug-bar-elasticpress.zip",
+    "."
+  ],
+  "mappings": {
+    "wp-content/mu-plugins/p2p.php": "./.local/mu-plugins/p2p.php"
+  }
+}

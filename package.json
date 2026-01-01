@@ -1,0 +1,31 @@
+{
+  "name": "elasticpress-p2p",
+  "version": "1.0.0",
+  "description": "Integrate Posts to Posts with ElasticPress",
+  "license": "GPL-2.0-or-later",
+  "author": "Clément Boirie",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/petitphp/elasticpress-p2p"
+  },
+  "scripts": {
+    "env": "wp-env",
+    "preenv:start": "npm run es:start",
+    "env:start": "wp-env start",
+    "preenv:stop": "npm run es:stop",
+    "env:stop": "wp-env stop",
+    "env:reset": "wp-env clean",
+    "env:destroy": "wp-env destroy",
+    "env:cli": "wp-env run cli",
+    "es:start": "cd bin/es-docker/ && docker compose build --build-arg ES_VERSION=${ES_VERSION-8.16.1} && docker compose up -d",
+    "es:stop": "cd bin/es-docker/ && docker compose down",
+    "es:put-mapping": "npm run env:cli -- wp elasticpress put-mapping",
+    "es:index": "npm run env:cli -- wp elasticpress sync --force --yes"
+  },
+  "devDependencies": {
+    "@wordpress/env": "^10.37.0"
+  },
+  "volta": {
+    "node": "22.21.1"
+  }
+}
