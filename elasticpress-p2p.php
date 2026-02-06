@@ -50,13 +50,72 @@ function build_p2p_mapping( $mapping ) {
 		),
 	);
 
+	$p2p_meta_template = array(
+		'template_p2pmeta' => array(
+			'path_match' => 'p2pmeta.*',
+			'mapping'    => array(
+				'type'       => 'object',
+				'path'       => 'full',
+				'properties' => array(
+					'value'    => array(
+						'type'   => 'text',
+						'fields' => array(
+							'sortable' => array(
+								'type'         => 'keyword',
+								'ignore_above' => 10922,
+								'normalizer'   => 'lowerasciinormalizer',
+							),
+							'raw'      => array(
+								'type'         => 'keyword',
+								'ignore_above' => 10922,
+							),
+						),
+					),
+					'raw'      => array( /* Left for backwards compat */
+						'type'         => 'keyword',
+						'ignore_above' => 10922,
+					),
+					'long'     => array(
+						'type' => 'long',
+					),
+					'double'   => array(
+						'type' => 'double',
+					),
+					'boolean'  => array(
+						'type' => 'boolean',
+					),
+					'date'     => array(
+						'type'   => 'date',
+						'format' => 'yyyy-MM-dd',
+					),
+					'datetime' => array(
+						'type'   => 'date',
+						'format' => 'yyyy-MM-dd HH:mm:ss',
+					),
+					'time'     => array(
+						'type'   => 'date',
+						'format' => 'HH:mm:ss',
+					),
+				),
+			),
+		),
+	);
+
 	// Inject P2P template and property
 	if ( version_compare( (string) Elasticsearch::factory()->get_elasticsearch_version(), '7.0', '<' ) ) {
 		// P2P template
 		$mapping['mappings']['dynamic_templates'][] = $p2p_template;
 
+		// P2P Meta template
+		$mapping['mappings']['dynamic_templates'][] = $p2p_meta_template;
+
 		// P2P property
 		$mapping['mappings']['post']['properties']['p2p'] = array(
+			'type' => 'object',
+		);
+
+		// P2P Meta property
+		$mapping['mappings']['post']['properties']['p2pmeta'] = array(
 			'type' => 'object',
 		);
 	} else {
@@ -64,8 +123,17 @@ function build_p2p_mapping( $mapping ) {
 		unset( $p2p_template['template_p2p']['mapping']['path'] );
 		$mapping['mappings']['dynamic_templates'][] = $p2p_template;
 
+		// P2P template - The 7.0 mapping doesn't use the `path` attribute.
+		unset( $p2p_meta_template['template_p2pmeta']['mapping']['path'] );
+		$mapping['mappings']['dynamic_templates'][] = $p2p_meta_template;
+
 		// P2P property
 		$mapping['mappings']['properties']['p2p'] = array(
+			'type' => 'object',
+		);
+
+		// P2P Meta property
+		$mapping['mappings']['properties']['p2pmeta'] = array(
 			'type' => 'object',
 		);
 	}
@@ -84,6 +152,12 @@ add_filter( 'ep_post_mapping', __NAMESPACE__ . '\\build_p2p_mapping' );
  * @return array
  */
 function index_post_p2p_connections( $post_args, $post_id ) {
+	/** Post Indexable @var Post $post_indexable */
+	$post_indexable = Indexables::factory()->get( 'post' );
+	if ( ! $post_indexable ) {
+		return $post_args;
+	}
+
 	$post = get_post( $post_id );
 	if ( null === $post ) {
 		return $post_args;
@@ -96,11 +170,20 @@ function index_post_p2p_connections( $post_args, $post_id ) {
 		$connected_posts = $p2p_connection->get_connected( $post );
 		if ( $connected_posts->have_posts() ) {
 			foreach ( $connected_posts->posts as $connected_post ) {
+				$metas = p2p_get_meta( $connected_post->p2p_id );
+
 				$post_args['p2p'][ $connected_post->p2p_type ][] = array(
 					'p2p_id'   => $connected_post->p2p_id,
 					'p2p_from' => $connected_post->p2p_from,
 					'p2p_to'   => $connected_post->p2p_to,
 				);
+
+				if ( is_array( $metas ) && ! empty( $metas ) ) {
+					$clean_metas = $post_indexable->prepare_meta_types( $metas );
+					foreach ( $clean_metas as $meta_key => $meta_value ) {
+						$post_args['p2pmeta'][ $connected_post->p2p_type ][ $meta_key ][] = $meta_value;
+					}
+				}
 			}
 		}
 	}
@@ -122,6 +205,9 @@ function build_p2p_post_filter( $filters, $args ) {
 	if ( empty( $args['connected_type'] ) || empty( $args['post_type'] ) ) {
 		return $filters;
 	}
+
+	/* @var Post $post_indexable */
+	$post_indexable = Indexables::factory()->get( 'post' );
 
 	// Prepare the list of connected items.
 	$connected_items = $args['connected_items'];
@@ -158,6 +244,29 @@ function build_p2p_post_filter( $filters, $args ) {
 			),
 		),
 	);
+
+	$p2p_meta_query = array();
+	if ( is_array( $args['connected_meta'] ) ) {
+		foreach ( $args['connected_meta'] as $meta_key => $meta_value ) {
+			if ( is_string( $meta_key ) && 'relation' !== $meta_key ) {
+				$p2p_meta_query[] = array(
+					'key'   => $meta_key,
+					'value' => $meta_value,
+				);
+
+				continue;
+			}
+
+			$p2p_meta_query[ $meta_key ] = $meta_value;
+		}
+	}
+
+	if ( ! empty( $p2p_meta_query ) ) {
+		$filters['p2pmeta'] = rewrite_meta_query_terms(
+			$post_indexable->build_meta_query( $p2p_meta_query ),
+			$connected_type
+		);
+	}
 
 	return $filters;
 }
@@ -385,4 +494,24 @@ function reindex_posts_from_p2p_connections( $p2p_ids ): void {
 	if ( ! empty( $posts_to_index ) ) {
 		$post_indexable->bulk_index( $posts_to_index );
 	}
+}
+
+function rewrite_meta_query_terms( array $meta_query_terms, string $connected_type ): array {
+	$out         = array();
+	$meta_prefix = sprintf( 'p2pmeta.%s.', $connected_type );
+	foreach ( $meta_query_terms as $term => $expr ) {
+		if ( str_starts_with( $term, 'meta.' ) ) {
+			$term = $meta_prefix . substr( $term, 5 );
+		}
+
+		if ( is_array( $expr ) ) {
+			$expr = rewrite_meta_query_terms( $expr, $connected_type );
+		} elseif ( str_starts_with( $expr, 'meta.' ) ) {
+			$expr = $meta_prefix . substr( $expr, 5 );
+		}
+
+		$out[ $term ] = $expr;
+	}
+
+	return $out;
 }
